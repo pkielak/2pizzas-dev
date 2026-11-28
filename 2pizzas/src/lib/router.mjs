@@ -9,6 +9,7 @@ import ChatHistory from '../pages/ChatHistory.svelte';
 import Backends from '../pages/Backends.svelte';
 import Settings from '../pages/Settings.svelte';
 import Repos from '../pages/Repos.svelte';
+import Board from '../pages/Board.svelte';
 import Android from '../pages/Android.svelte';
 import Pages from '../pages/Pages.svelte';
 import Infra from '../pages/Infra.svelte';
@@ -23,6 +24,7 @@ const routes = [
   { re: /^\/backends$/, component: Backends, title: () => 'backends' },
   { re: /^\/settings$/, component: Settings, title: () => 'settings' },
   { re: /^\/repos$/, component: Repos, title: () => 'repos' },
+  { re: /^\/board$/, component: Board, title: () => 'board' },
   { re: /^\/android$/, component: Android, title: () => 'android' },
   { re: /^\/pages$/, component: Pages, title: () => 'pages' },
   { re: /^\/infra$/, component: Infra, title: () => 'infra' },

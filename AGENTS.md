@@ -130,6 +130,15 @@ Gitea webhook ──► 2pizzas (sqlite queue) ──► docker run --runtime=ru
   the `android` label — the runs API itself doesn't expose labels), `/pages`
   the gh-pages sites (driven by `PAGES_SITES` in `.env`: `repo:port:container`
   per `pages/` service; last deployed commit read via `docker exec git log`),
+  `/board` a cross-repo issue/PR kanban board (Open → In Progress → Merged /
+  Closed) — live from the Gitea API via `ADMIN_TOKEN` (`ui/board.mjs`,
+  `GET /api/board`, 30s TTL cache): every repo on the instance, filters by
+  repo/label/assignee/state/milestone, sort by age/priority/due, milestone
+  progress %, 7-day stale highlighting. Gitea
+  1.27 quirks it works around: the issues endpoint has no `is_pr`/`head_branch`/
+  `issue_refs` fields (PRs flagged by the `pull_request` boolean, head refs from
+  `/pulls`, issue links inferred from `#N` refs in PR bodies) and the runs
+  list carries `pull_requests[]` (the CI→PR join), not a scalar `pull_request`.
   plus `/stats` for token/model usage aggregates and `/backends` for the
   inference backends — read AND admin: add/edit/move/delete
   (`POST|PATCH|DELETE /api/backends`, `POST /api/backends/:id/up|down`), plus
@@ -561,6 +570,7 @@ revived it should run through 2pizzas, not a dedicated runner.
 | webhook delivery | post `@pi` on a throwaway issue; `docker logs gitea-2pizzas` shows `[webhook] … → enqueued`, task goes to `success` in the UI |
 | chat | `curl -X POST :3001/api/chat -d '{"agent":"pi"}'` → `POST /api/chat/<id>/message` → SSE `/chat/<id>/stream` shows `text_delta`…`agent_settled`; `DELETE /api/chat/<id>` removes the container |
 | backends | `curl -X POST :3001/api/backends -d '{"id":"x","url":"https://…"}'` → row appears in `inference.json` (in place) + the `/backends` page (with a "not baked" badge until `./setup.sh --rebuild`); `DELETE /api/backends/:id` removes it (the last one is protected). Reachability: `./2pizzas/probe.sh <url>` (or the "test" buttons) → `ok` + model list, or `NOT reachable` + the loopback hint |
+| `/board` page | `node --check 2pizzas/ui/board.mjs`, then `docker compose build 2pizzas && up -d 2pizzas` → `curl -s :3001/api/board \| jq '.counts'` (counts per column + `errs` for repos the token can't read) and the `/board` route serves the SPA shell (kanban + filters + milestones) |
 | agent image | rebuild, `docker run --rm --entrypoint sh agent-sandbox:<a> -c '<agent> --version'` |
 | review chain | work task that pushes → `agent-review` task appears (read-only clone) → review comment with `<!-- review:pass/fail -->` on the issue; `fail` → `rework` task (round 2); chain caps at `REVIEW_MAX_ROUNDS` |
 | task stop/retry | `POST /api/tasks/<id>/stop` on a running task → `canceled` + `docker rm -f tea-task-<id>`; `POST /api/tasks/<id>/retry` on a failed task → new queued task with `retried_of` |
