@@ -9,10 +9,12 @@ export function commentPrompt({ issue, title, body, isPull, request }) {
     ? `The comment is on PULL REQUEST #${issue}.
 Find its head branch: curl -s -H 'Authorization: token $AGENT_TOKEN' $GITEA_API/repos/$GITEA_REPO/pulls/${issue} | jq -r .head.ref
 Then: git fetch origin pull/${issue}/head && git checkout FETCH_HEAD
+Before pushing, keep the branch on the current main head: git fetch origin main; if main has advanced, git rebase origin/main, resolve any conflicts, then push with --force-with-lease (rule 8 in AGENT_RULES.md).
 Make the requested changes, commit, and push to that head branch (use --force-with-lease only if you had to rebase).`
     : `The comment is on ISSUE #${issue} (not a PR).
-If your work produces commits, push a new branch and open a PR from it:
-POST $GITEA_API/repos/$GITEA_REPO/pulls with JSON {"title": ..., "head": "<branch>", "base": "main"} (Authorization: token $AGENT_TOKEN).`;
+If your work produces commits, push a branch and open a PR from it:
+POST $GITEA_API/repos/$GITEA_REPO/pulls with JSON {"title": ..., "head": "<branch>", "base": "main"} (Authorization: token $AGENT_TOKEN).
+Follow the naming and branch rules in AGENT_RULES.md (branch issue/<N>-<desc>; if an open PR already references this issue, push to its head branch — one branch per issue); PR title 'issue/<N>: <issue title>', body contains Closes #<N>.`;
   return `Issue/PR: #${issue} — ${title}
 Issue body:
 ${body}

@@ -1,6 +1,7 @@
 # AGENTS.md
 
 Instructions for AI agents (pi, opencode, ...) working in this repository.
+See `AGENT_RULES.md` for naming and workflow rules (issue/branch/PR/commit naming, one-branch-per-issue, scope, force-push, staying on the current main head).
 
 ## What this repo is
 
@@ -310,6 +311,7 @@ Gitea webhook ──► 2pizzas (sqlite queue) ──► docker run --runtime=ru
 
 | File | Controls |
 |---|---|
+| `AGENT_RULES.md` | agent naming + workflow constraints (issue/branch/PR/commit naming, one-branch-per-issue, scope discipline, force-push policy, staying on the current main head) |
 | `docker-compose.yml` | gitea server, postgres, my-runner, **2pizzas** (env injection: `${VAR}` from `.env`) |
 | `2pizzas/server.mjs` | thin HTTP router only — logic is in sibling modules: `config.mjs`, `db.mjs` (sqlite), `gitea.mjs` (API), `repos.mjs` (managed repos/enroll), `inference.mjs` (backend registry + model pick + bake-sync check), `theme.mjs` (Gitea theme mirror), `prompts.mjs`, `queue.mjs` (enqueue + review chain), `tasks.mjs` (runsc job runner + pump + afterTask), `redact.mjs` (scrubs all 2pizzas-held secrets from task/chat log lines — applied at the two log choke points, don't remove it), `webhook.mjs`, `poll.mjs` (60s fallback), `chat.mjs` (pi RPC bridge), `ui/*.mjs` (dashboard pages). Import graph is acyclic; side-effect imports (pump/poll intervals, theme discovery, chat reaper) run at module load |
 | `inference.json` | inference backend registry (gitignored; `inference.json.example` committed) — see the backend-agnostic bullet above; also editable from the `/backends` UI |
