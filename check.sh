@@ -12,6 +12,8 @@
 #   node --check     every tracked .mjs
 #   node --test      every tracked *.test.mjs (node:test, zero-dep)
 #   jq empty         every tracked .json / .json.example
+#   specs validate   every specs/<issue#>-<slug>.md (sections / status /
+#                    implemented→criteria — deterministic, no LLM)
 #   docker compose   docker-compose.yml config validity (no daemon needed)
 #
 set -euo pipefail
@@ -62,6 +64,16 @@ if [[ -n $testfiles ]]; then
   else
     ok "node --test: $(echo "$out" | grep -m1 -oE '# pass [0-9]+' | grep -oE '[0-9]+') test(s) passed"
   fi
+fi
+
+# 3c. spec validation — deterministic gate over specs/*.md (issue #42):
+#      required sections (derived from TEMPLATE.md), Status in the lifecycle,
+#      implemented specs have real acceptance criteria, names are
+#      <issue#>-<slug>.md. No LLM in the gate.
+if ! out=$(node specs/validate.mjs 2>&1); then
+  bad "specs validation"; printf '%s\n' "$out" | sed 's/^/    /'
+else
+  ok "$(echo "$out" | tail -1)"
 fi
 
 # 4. JSON validity — config + .example templates (a broken

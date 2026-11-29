@@ -303,7 +303,11 @@ are documented in `specs/SDD.md`. The `Status` field walks
 
 - A **`feat`** issue requires a spec. The agent follows `specs/SDD.md`: collect
   requirements by asking (the pool), outline the architecture, plan the tasks,
-  draft the spec, and implement only **after** it is `approved`.
+  draft the spec, and implement only **after** it is `approved`. The gate
+  validates specs mechanically (`check.sh` → `specs/validate.mjs`, no LLM):
+  required sections present (derived from `TEMPLATE.md`), `Status` in
+  `draft → approved → implemented → superseded`, `implemented` specs have real
+  acceptance criteria, names are `<issue#>-<slug>.md`.
 - A **`fix`** issue may skip a full spec — a one-paragraph spec in the issue
   body suffices.
 - **Behavior change → failing test first**, then implementation. Every PR that
@@ -334,7 +338,7 @@ are documented in `specs/SDD.md`. The `Status` field walks
 | File | Controls |
 |---|---|
 | `AGENT_RULES.md` | agent naming + workflow constraints (issue/branch/PR/commit naming, one-branch-per-issue, scope discipline, force-push policy, staying on the current main head) + SDD/TDD rules (§9/§10) |
-| `specs/` | one spec per feature (`specs/<issue#>-<slug>.md`), from `specs/TEMPLATE.md` — the SDD source of truth; `Status` walks `draft → approved → implemented → superseded` |
+| `specs/` | one spec per feature (`specs/<issue#>-<slug>.md`), from `specs/TEMPLATE.md` — the SDD source of truth; `Status` walks `draft → approved → implemented → superseded`; `specs/validate.mjs` is the deterministic spec gate (sections/status/criteria, tested by `specs/validate.test.mjs`) |
 | `specs/SDD.md` | the SDD process + requirements question pool — the reference an agent follows to collect requirements, design, and plan before implementing |
 | `docker-compose.yml` | gitea server, postgres, my-runner, **2pizzas** (env injection: `${VAR}` from `.env`) |
 | `2pizzas/server.mjs` | thin HTTP router only — logic is in sibling modules: `config.mjs`, `db.mjs` (sqlite), `gitea.mjs` (API), `repos.mjs` (managed repos/enroll), `inference.mjs` (backend registry + model pick + bake-sync check), `theme.mjs` (Gitea theme mirror), `prompts.mjs`, `queue.mjs` (enqueue + review chain), `tasks.mjs` (runsc job runner + pump + afterTask), `redact.mjs` (scrubs all 2pizzas-held secrets from task/chat log lines — applied at the two log choke points, don't remove it), `webhook.mjs`, `poll.mjs` (60s fallback), `chat.mjs` (pi RPC bridge), `ui/*.mjs` (dashboard pages). Import graph is acyclic; side-effect imports (pump/poll intervals, theme discovery, chat reaper) run at module load |
@@ -348,7 +352,7 @@ are documented in `specs/SDD.md`. The `Status` field walks
 | `setup.sh` | one-command interactive setup wizard: preflight → agent model configs (from `.example` + live router model list AND each backend's live per-model `n_ctx` as `contextWindow`, 65536 floor — a baked window smaller than the real one makes pi plateau at the fake limit → "clean" no-action runs) → `.env` → image builds → compose up → seed → verify + summary. Idempotent; flags `--yes` / `--rebuild` / `--skip-build` / `--no-android`. Self-checks its own syntax at start (`bash -n` — a mid-file syntax error would otherwise abort the wizard AFTER partial changes) and VERIFIES THE BAKE of `agent-sandbox:pi` after build (baked `LLAMA_BASE_URL` must be routable + match `inference.json`, `LLAMA_API_KEY` non-empty, baked `models.json` == generated one — hard fail with a `--rebuild` hint, since a bare `docker build` silently bakes the broken Dockerfile defaults), probes backend reachability+auth from the image's own vantage, and runs a full runsc pi smoke (trivial prompt → `agent_settled`, no `finalError`) on fresh builds |
 | `uninstall.sh` | inverse of setup.sh — tears down the stack behind a confirm: `docker compose down` (project `gitea` + `gitea_gitea` net), leftover `tea-chat-*` containers, built images (`agent-sandbox:*`, `gitea-android`, `gitea-pages`, 2pizzas); host data dirs only with `--purge`. Flags `--yes` / `--purge` / `--keep-images`. Never touches the git checkout or the host `ufw` rule |
 | `sync-template.sh` | prune-only: removes superseded agent workflow files from template repos |
-| `check.sh` | development gate (local + CI via `check.yaml`): `bash -n` over every tracked `.sh`, shellcheck parser-errors (if installed), `node --check` over every `.mjs`, `node --test` over every tracked `*.test.mjs` (`2pizzas/test/`), `jq` over every `.json`/`.json.example`, `docker compose config -q` — the static twin of setup.sh's runtime bake checks; missing tools are skipped with a note |
+| `check.sh` | development gate (local + CI via `check.yaml`): `bash -n` over every tracked `.sh`, shellcheck parser-errors (if installed), `node --check` over every `.mjs`, `node --test` over every tracked `*.test.mjs` (`2pizzas/test/`, `specs/`), `node specs/validate.mjs` (spec gate), `jq` over every `.json`/`.json.example`, `docker compose config -q` — the static twin of setup.sh's runtime bake checks; missing tools are skipped with a note |
 | `agents-actions/` | template repo content (README-only now) |
 | `runner/config.yaml` | my-runner: `ubuntu-latest` label (ordinary CI only) — shared by android-runner |
 | `runner/android/Dockerfile` | `gitea-android:latest` job image: JDK 21 + Android SDK + warm `~/.gradle` (label `android`) |
