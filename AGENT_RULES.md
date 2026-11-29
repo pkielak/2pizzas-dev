@@ -86,5 +86,5 @@ skip a full spec — a one-paragraph spec in the issue body suffices. The spec's
 
 - Behavior change → write the **failing test first**, then the implementation.
 - Every PR that adds or changes behavior adds or extends a test (zero-dep
-  `node`, run by `check.sh`).
+  `node:test` — `*.test.mjs` files, run by `check.sh` via `node --test`).
 - A behavior PR with no test is incomplete.

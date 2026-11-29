@@ -10,7 +10,7 @@
 #   bash -n          every tracked .sh
 #   shellcheck       every tracked .sh, parser-level errors only
 #   node --check     every tracked .mjs
-#   node unit tests  2pizzas/test/unit.test.mjs (zero-dep)
+#   node --test      every tracked *.test.mjs (node:test, zero-dep)
 #   jq empty         every tracked .json / .json.example
 #   docker compose   docker-compose.yml config validity (no daemon needed)
 #
@@ -51,12 +51,17 @@ while IFS= read -r f; do
 done < <(git ls-files '*.mjs')
 if [[ $n > 0 && $FAIL == 0 ]]; then ok "node --check: $n module(s)"; fi
 
-# 3b. unit tests — zero-dependency node (rich-event format, poll-vote
-#      reducer, the XSS-safe markdown renderer)
-if ! out=$(node 2pizzas/test/unit.test.mjs 2>&1); then
-  bad "node 2pizzas/test/unit.test.mjs"; printf '%s\n' "$out" | sed 's/^/    /'
-else
-  ok "unit tests: $(echo "$out" | tail -1)"
+# 3b. unit tests — node's built-in runner (node:test, zero-dep); every
+#      tracked *.test.mjs (2pizzas/test/ today, any future test dirs too)
+#      (note: `node --test <dir>` does NOT work — args are glob patterns)
+testfiles=$(git ls-files '*.test.mjs')
+if [[ -n $testfiles ]]; then
+  # shellcheck disable=SC2086  # word-splitting on purpose (file list)
+  if ! out=$(node --test $testfiles 2>&1); then
+    bad "node --test (unit tests)"; printf '%s\n' "$out" | sed 's/^/    /'
+  else
+    ok "node --test: $(echo "$out" | grep -m1 -oE '# pass [0-9]+' | grep -oE '[0-9]+') test(s) passed"
+  fi
 fi
 
 # 4. JSON validity — config + .example templates (a broken

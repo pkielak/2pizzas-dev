@@ -307,8 +307,9 @@ are documented in `specs/SDD.md`. The `Status` field walks
 - A **`fix`** issue may skip a full spec — a one-paragraph spec in the issue
   body suffices.
 - **Behavior change → failing test first**, then implementation. Every PR that
-  adds or changes behavior adds or extends a test (zero-dep `node`, run by
-  `check.sh`). A behavior PR with no test is incomplete.
+  adds or changes behavior adds or extends a test (zero-dep `node:test` —
+  `*.test.mjs` files run by `check.sh` via `node --test`). A behavior PR with no
+  test is incomplete.
 
 ## Golden rules
 
@@ -347,7 +348,7 @@ are documented in `specs/SDD.md`. The `Status` field walks
 | `setup.sh` | one-command interactive setup wizard: preflight → agent model configs (from `.example` + live router model list AND each backend's live per-model `n_ctx` as `contextWindow`, 65536 floor — a baked window smaller than the real one makes pi plateau at the fake limit → "clean" no-action runs) → `.env` → image builds → compose up → seed → verify + summary. Idempotent; flags `--yes` / `--rebuild` / `--skip-build` / `--no-android`. Self-checks its own syntax at start (`bash -n` — a mid-file syntax error would otherwise abort the wizard AFTER partial changes) and VERIFIES THE BAKE of `agent-sandbox:pi` after build (baked `LLAMA_BASE_URL` must be routable + match `inference.json`, `LLAMA_API_KEY` non-empty, baked `models.json` == generated one — hard fail with a `--rebuild` hint, since a bare `docker build` silently bakes the broken Dockerfile defaults), probes backend reachability+auth from the image's own vantage, and runs a full runsc pi smoke (trivial prompt → `agent_settled`, no `finalError`) on fresh builds |
 | `uninstall.sh` | inverse of setup.sh — tears down the stack behind a confirm: `docker compose down` (project `gitea` + `gitea_gitea` net), leftover `tea-chat-*` containers, built images (`agent-sandbox:*`, `gitea-android`, `gitea-pages`, 2pizzas); host data dirs only with `--purge`. Flags `--yes` / `--purge` / `--keep-images`. Never touches the git checkout or the host `ufw` rule |
 | `sync-template.sh` | prune-only: removes superseded agent workflow files from template repos |
-| `check.sh` | development gate (local + CI via `check.yaml`): `bash -n` over every tracked `.sh`, shellcheck parser-errors (if installed), `node --check` over every `.mjs`, `jq` over every `.json`/`.json.example`, `docker compose config -q` — the static twin of setup.sh's runtime bake checks; missing tools are skipped with a note |
+| `check.sh` | development gate (local + CI via `check.yaml`): `bash -n` over every tracked `.sh`, shellcheck parser-errors (if installed), `node --check` over every `.mjs`, `node --test` over every tracked `*.test.mjs` (`2pizzas/test/`), `jq` over every `.json`/`.json.example`, `docker compose config -q` — the static twin of setup.sh's runtime bake checks; missing tools are skipped with a note |
 | `agents-actions/` | template repo content (README-only now) |
 | `runner/config.yaml` | my-runner: `ubuntu-latest` label (ordinary CI only) — shared by android-runner |
 | `runner/android/Dockerfile` | `gitea-android:latest` job image: JDK 21 + Android SDK + warm `~/.gradle` (label `android`) |
