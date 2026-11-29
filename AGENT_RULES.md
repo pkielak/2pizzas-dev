@@ -58,3 +58,33 @@ Examples:
 - If `main` has advanced (the check fails), resync: `git rebase origin/main` and resolve any conflicts.
 - Push with `--force-with-lease` after rebasing (allowed for your own commits — see rule 7).
 - Keep the branch mergeable at all times; never leave a stale branch that will conflict at merge time.
+
+## 9. Spec-driven development (SDD)
+
+A `feat` issue requires a spec in `specs/` — `specs/<issue#>-<slug>.md`,
+started from `specs/TEMPLATE.md`. Follow the SDD process in `specs/SDD.md` —
+do not jump to code:
+
+1. **Collect requirements** — ask, don't assume (use the question pool in
+   `specs/SDD.md`). In chat, ask the user; in a task, state your assumptions
+   as Open questions.
+2. **Design** — outline the technical architecture (components, data flow,
+   key decisions, seams) in the spec.
+3. **Plan** — break the work into ordered, verifiable tasks in the spec.
+4. **Draft** — fill the template; `Status: draft`.
+5. **Approve** — get the spec approved (every Open question resolved).
+6. **Implement** — only after approval; build to the Behavior contract and
+   keep `Status` in sync as the work lands.
+
+If no spec exists for a `feat` issue, draft one (PR to `specs/`) and implement
+only **after** it is `approved` (the spec's `Status` field). A `fix:` issue may
+skip a full spec — a one-paragraph spec in the issue body suffices. The spec's
+**Behavior contract** is the acceptance checklist; in TDD it becomes the tests
+(see §10).
+
+## 10. Test-driven development (TDD)
+
+- Behavior change → write the **failing test first**, then the implementation.
+- Every PR that adds or changes behavior adds or extends a test (zero-dep
+  `node`, run by `check.sh`).
+- A behavior PR with no test is incomplete.

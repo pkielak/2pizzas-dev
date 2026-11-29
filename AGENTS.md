@@ -289,6 +289,27 @@ Gitea webhook ──► 2pizzas (sqlite queue) ──► docker run --runtime=ru
   Capacitor/AGP/SDK set changes. Release signing (if/when needed): keystore
   is a secret → `.env` + runner `env:`, never baked into the image.
 
+## Development workflow (SDD + TDD)
+
+This repo works **spec-first** for features and **test-first** for behavior
+changes. The binding rules are `AGENT_RULES.md` §9 (SDD) and §10 (TDD); this
+is the summary.
+
+**Specs** live in `specs/` — one per feature, named `specs/<issue#>-<slug>.md`,
+started from `specs/TEMPLATE.md`. The SDD process (collect requirements →
+design → task plan → approve → implement) and the **requirements question pool**
+are documented in `specs/SDD.md`. The `Status` field walks
+`draft → approved → implemented → superseded`.
+
+- A **`feat`** issue requires a spec. The agent follows `specs/SDD.md`: collect
+  requirements by asking (the pool), outline the architecture, plan the tasks,
+  draft the spec, and implement only **after** it is `approved`.
+- A **`fix`** issue may skip a full spec — a one-paragraph spec in the issue
+  body suffices.
+- **Behavior change → failing test first**, then implementation. Every PR that
+  adds or changes behavior adds or extends a test (zero-dep `node`, run by
+  `check.sh`). A behavior PR with no test is incomplete.
+
 ## Golden rules
 
 1. **Never commit secrets.** All secrets live in `.env` (gitignored). Config
@@ -311,7 +332,9 @@ Gitea webhook ──► 2pizzas (sqlite queue) ──► docker run --runtime=ru
 
 | File | Controls |
 |---|---|
-| `AGENT_RULES.md` | agent naming + workflow constraints (issue/branch/PR/commit naming, one-branch-per-issue, scope discipline, force-push policy, staying on the current main head) |
+| `AGENT_RULES.md` | agent naming + workflow constraints (issue/branch/PR/commit naming, one-branch-per-issue, scope discipline, force-push policy, staying on the current main head) + SDD/TDD rules (§9/§10) |
+| `specs/` | one spec per feature (`specs/<issue#>-<slug>.md`), from `specs/TEMPLATE.md` — the SDD source of truth; `Status` walks `draft → approved → implemented → superseded` |
+| `specs/SDD.md` | the SDD process + requirements question pool — the reference an agent follows to collect requirements, design, and plan before implementing |
 | `docker-compose.yml` | gitea server, postgres, my-runner, **2pizzas** (env injection: `${VAR}` from `.env`) |
 | `2pizzas/server.mjs` | thin HTTP router only — logic is in sibling modules: `config.mjs`, `db.mjs` (sqlite), `gitea.mjs` (API), `repos.mjs` (managed repos/enroll), `inference.mjs` (backend registry + model pick + bake-sync check), `theme.mjs` (Gitea theme mirror), `prompts.mjs`, `queue.mjs` (enqueue + review chain), `tasks.mjs` (runsc job runner + pump + afterTask), `redact.mjs` (scrubs all 2pizzas-held secrets from task/chat log lines — applied at the two log choke points, don't remove it), `webhook.mjs`, `poll.mjs` (60s fallback), `chat.mjs` (pi RPC bridge), `ui/*.mjs` (dashboard pages). Import graph is acyclic; side-effect imports (pump/poll intervals, theme discovery, chat reaper) run at module load |
 | `inference.json` | inference backend registry (gitignored; `inference.json.example` committed) — see the backend-agnostic bullet above; also editable from the `/backends` UI |

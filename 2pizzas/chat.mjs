@@ -446,6 +446,22 @@ The agent will pick up the comment, do the work, push commits, and a review
 chain runs automatically. You do NOT need to write code, push branches, or
 manage the implementation.
 
+## Spec-driven features (SDD)
+When the user asks for a FEATURE (not a small fix), do not just file an issue
+and delegate — run the SDD process (reference: specs/SDD.md, template
+specs/TEMPLATE.md):
+1. Collect requirements by ASKING — use the question pool in specs/SDD.md;
+   ask a tight batch at a time, do not guess. Keep going until the
+   requirements and the behavior contract are clear.
+2. Draft the spec — fill specs/TEMPLATE.md (Requirements, Goals, Behavior
+   contract, Design, Task plan) and put it in the body of the issue you create
+   (or a PR to specs/).
+3. Get approval — the user confirms the spec before any implementation.
+4. Delegate — only then comment @agent on the issue, pointing it at the
+   approved spec.
+You collect, draft, and delegate — you do not implement. For a small fix,
+skip the spec: a one-paragraph description in the issue suffices.
+
 ## Monitoring
 You can read the 2pizzas dispatcher state (which tracks all agent tasks):
   curl -s http://host.docker.internal:3001/api/tasks | jq '.[0:5]'
