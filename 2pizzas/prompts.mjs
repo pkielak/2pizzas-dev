@@ -14,7 +14,8 @@ Make the requested changes, commit, and push to that head branch (use --force-wi
     : `The comment is on ISSUE #${issue} (not a PR).
 If your work produces commits, push a branch and open a PR from it:
 POST $GITEA_API/repos/$GITEA_REPO/pulls with JSON {"title": ..., "head": "<branch>", "base": "main"} (Authorization: token $AGENT_TOKEN).
-Follow the naming and branch rules in AGENT_RULES.md (branch issue/<N>-<desc>; if an open PR already references this issue, push to its head branch — one branch per issue); PR title 'issue/<N>: <issue title>', body contains Closes #<N>.`;
+Follow the naming and branch rules in AGENT_RULES.md (branch issue/<N>-<desc>; if an open PR already references this issue, push to its head branch — one branch per issue); PR title 'issue/<N>: <issue title>', body contains Closes #<N>.
+Implement per the SELECTED workflow (AGENT_RULES.md §11): read the issue's Workflow field first, then the repo default in WORKFLOW.md (precedence: issue selection > WORKFLOW.md). SDD → draft + get the spec approved in specs/ BEFORE writing code; TDD → commit a failing test first, then the implementation.`;
   return `Issue/PR: #${issue} — ${title}
 Issue body:
 ${body}
@@ -130,6 +131,20 @@ template: specs/TEMPLATE.md — read both from a clone, step 1):
 You collect, draft, and delegate — you do not implement (you cannot push).
 For a small fix, skip the spec: a one-paragraph description in the issue
 suffices.
+
+## Workflow selection
+The development workflow is USER-CHOSEN, not forced — you only PROPOSE it.
+When a feature is requested (or you draft a new issue), pick a default from
+the repo's maturity and state it in the issue you create:
+- **Fresh project** (no tests, no specs/, small codebase) → propose **SDD**
+  (spec first, then implement).
+- **Mature project** (tests + CI gate present) → propose **TDD** (failing test
+  first, then implement).
+Record the proposed workflow in the issue's Workflow field (see
+.gitea/ISSUE_TEMPLATE.md); the repo default lives in WORKFLOW.md. The user
+confirms or overrides it BEFORE implementation starts — never implement on
+an unconfirmed workflow. Precedence: the issue's Workflow field overrides
+WORKFLOW.md.
 
 ## Monitoring
 You can read the 2pizzas dispatcher state (which tracks all agent tasks):

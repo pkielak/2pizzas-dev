@@ -88,3 +88,19 @@ skip a full spec — a one-paragraph spec in the issue body suffices. The spec's
 - Every PR that adds or changes behavior adds or extends a test (zero-dep
   `node:test` — `*.test.mjs` files, run by `check.sh` via `node --test`).
 - A behavior PR with no test is incomplete.
+
+## 11. Workflow selection
+
+Which of §9 (SDD) / §10 (TDD) applies to a piece of work is **user-chosen**,
+determined by two sources in this precedence (highest first):
+
+1. **The issue's `Workflow` field** — set from `.gitea/ISSUE_TEMPLATE.md`
+   (`sdd` / `tdd`). An explicit per-issue pick always wins.
+2. **The repo default in `WORKFLOW.md`** — `workflow: sdd | tdd | mixed` at
+   the repo root, the fallback when the issue picks nothing.
+
+`mixed` means both: `feat` work goes SDD (spec approved before code, §9), and
+any behavior change goes TDD (failing test first, §10). If neither source
+names a workflow, the chat supervisor proposes one from repo maturity (fresh
+→ SDD, mature → TDD) and the user confirms before implementation. Implement
+per the selected workflow — do not pick one silently.

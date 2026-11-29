@@ -314,6 +314,13 @@ are documented in `specs/SDD.md`. The `Status` field walks
   adds or changes behavior adds or extends a test (zero-dep `node:test` —
   `*.test.mjs` files run by `check.sh` via `node --test`). A behavior PR with no
   test is incomplete.
+- **Workflow selection** (binding rule `AGENT_RULES.md` §11): which workflow
+  applies is **user-chosen**, resolved by precedence — the issue's `Workflow`
+  field (set from `.gitea/ISSUE_TEMPLATE.md`) > the repo default in
+  `WORKFLOW.md` (`workflow: sdd | tdd | mixed`). `mixed` (this repo's default)
+  means features go SDD and behavior changes go TDD. When neither names a
+  workflow, the chat supervisor proposes one from repo maturity (fresh → SDD,
+  mature → TDD) and the user confirms before implementation.
 
 ## Golden rules
 
@@ -337,9 +344,12 @@ are documented in `specs/SDD.md`. The `Status` field walks
 
 | File | Controls |
 |---|---|
-| `AGENT_RULES.md` | agent naming + workflow constraints (issue/branch/PR/commit naming, one-branch-per-issue, scope discipline, force-push policy, staying on the current main head) + SDD/TDD rules (§9/§10) |
+| `AGENT_RULES.md` | agent naming + workflow constraints (issue/branch/PR/commit naming, one-branch-per-issue, scope discipline, force-push policy, staying on the current main head) + SDD/TDD rules (§9/§10) + workflow selection (§11) |
+| `WORKFLOW.md` | the repo-level default development workflow — `workflow: sdd \| tdd \| mixed`; overridden per-issue by the `Workflow` field in `.gitea/ISSUE_TEMPLATE.md` (precedence: issue > `WORKFLOW.md`, `AGENT_RULES.md` §11) |
+| `.gitea/ISSUE_TEMPLATE.md` | Gitea issue template — carries the per-issue `Workflow` field (`sdd` / `tdd`) that overrides `WORKFLOW.md` |
 | `specs/` | one spec per feature (`specs/<issue#>-<slug>.md`), from `specs/TEMPLATE.md` — the SDD source of truth; `Status` walks `draft → approved → implemented → superseded`; `specs/validate.mjs` is the deterministic spec gate (sections/status/criteria, tested by `specs/validate.test.mjs`) |
 | `specs/SDD.md` | the SDD process + requirements question pool — the reference an agent follows to collect requirements, design, and plan before implementing |
+| `2pizzas/test/` | `node:test` unit tests (`*.test.mjs`) run by `check.sh` via `node --test` — includes the prompt pins (`chat-prompt.test.mjs`, `workflow-prompt.test.mjs`) that keep the SDD + workflow-selection guidance in `prompts.mjs` |
 | `docker-compose.yml` | gitea server, postgres, my-runner, **2pizzas** (env injection: `${VAR}` from `.env`) |
 | `2pizzas/server.mjs` | thin HTTP router only — logic is in sibling modules: `config.mjs`, `db.mjs` (sqlite), `gitea.mjs` (API), `repos.mjs` (managed repos/enroll), `inference.mjs` (backend registry + model pick + bake-sync check), `theme.mjs` (Gitea theme mirror), `prompts.mjs`, `queue.mjs` (enqueue + review chain), `tasks.mjs` (runsc job runner + pump + afterTask), `redact.mjs` (scrubs all 2pizzas-held secrets from task/chat log lines — applied at the two log choke points, don't remove it), `webhook.mjs`, `poll.mjs` (60s fallback), `chat.mjs` (pi RPC bridge), `ui/*.mjs` (dashboard pages). Import graph is acyclic; side-effect imports (pump/poll intervals, theme discovery, chat reaper) run at module load |
 | `inference.json` | inference backend registry (gitignored; `inference.json.example` committed) — see the backend-agnostic bullet above; also editable from the `/backends` UI |
