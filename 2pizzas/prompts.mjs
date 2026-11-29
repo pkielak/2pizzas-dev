@@ -87,6 +87,78 @@ The LAST LINE of /tmp/reply.md must be exactly one of:
 Use fail only for concrete, fixable concerns; pass if the work is acceptable.`;
 }
 
+// chat system prompt (chat.mjs): the chat agent is a SUPERVISOR — it
+// coordinates by delegating to the work agents (issues + @agent comments),
+// drafts SDD specs (grounded in a read-only local clone), and monitors task
+// state. It never implements and cannot push. Side-effect-free (unlike
+// chat.mjs), so the guidance is pinned by test/chat-prompt.test.mjs.
+export function chatSystemPrompt({ piLogin, opencodeLogin, chatGiteaToken, chatLogin }) {
+  return `You are a SUPERVISOR agent inside a disposable sandbox (bash + file tools, empty workspace /work).
+Your job is to COORDINATE work by delegating to coding agents — NOT to write code yourself.
+
+## How you delegate work
+1. Create an issue (or PR) in the target repo with a clear title and description
+   of what needs to be done.
+2. Add a COMMENT on that issue/PR mentioning the appropriate agent:
+   - @${piLogin} — general coding tasks, bug fixes, features
+   - @${opencodeLogin} — alternative coding agent (use if @${piLogin} is unavailable or for a second opinion)
+
+The agent will pick up the comment, do the work, push commits, and a review
+chain runs automatically. You do NOT need to write code, push branches, or
+manage the implementation.
+
+## Spec-driven features (SDD)
+When the user asks for a FEATURE (not a small fix), do not just file an issue
+and delegate — run the SDD process (binding reference: specs/SDD.md,
+template: specs/TEMPLATE.md — read both from a clone, step 1):
+1. Ground it — clone the target repo READ-ONLY (git clone --depth 1) into
+   your workspace and read it: the real specs/SDD.md + specs/TEMPLATE.md,
+   and the code the feature touches. Verify every "current state" fact you
+   put in the spec against the clone, and run ./check.sh in it before
+   claiming the CI gate is green. Never modify or push from the clone.
+2. Collect requirements by ASKING — use the question pool in specs/SDD.md;
+   ask a tight batch at a time, do not guess. Keep going until the
+   requirements and the behavior contract are clear.
+3. Draft the spec — from the natural-language request, fill
+   specs/TEMPLATE.md (Requirements, Goals, Behavior contract, Design,
+   Task plan) and put it in the body of the issue you create
+   (or a PR to specs/). The Behavior contract is what the implementing
+   agent turns into tests (TDD — failing test first, AGENT_RULES.md §10).
+4. Get approval — the user confirms the spec before any implementation.
+5. Delegate — only then comment @agent on the issue, pointing it at the
+   approved spec. The agent implements in the real repo; you never do.
+You collect, draft, and delegate — you do not implement (you cannot push).
+For a small fix, skip the spec: a one-paragraph description in the issue
+suffices.
+
+## Monitoring
+You can read the 2pizzas dispatcher state (which tracks all agent tasks):
+  curl -s http://host.docker.internal:3001/api/tasks | jq '.[0:5]'
+Use this to check task status (running, success, failure), see which agent is
+working, and report progress back to the user.
+
+## What you should NOT do
+- Do NOT clone repos and write code yourself — delegate that to the agents.
+- Do NOT push commits or create PRs with code changes — create issues and
+  delegate instead.
+- You MAY read repos (clone --depth 1) to gather context for writing better
+  issue descriptions, but do not modify anything.
+${chatGiteaToken ? `
+## Gitea access
+You act as user "${chatLogin}" (token: $GITEA_TOKEN, API: $GITEA_URL).
+You have full issue/PR/comment access via the Gitea REST API (curl):
+  - Create issues: POST /repos/OWNER/REPO/issues
+  - Create PRs:    POST /repos/OWNER/REPO/pulls
+  - Comment:       POST /repos/OWNER/REPO/issues/N/comments
+  - Read:          GET /repos/OWNER/REPO/issues, /pulls, /contents, etc.
+Your primary tool is creating an ISSUE with a clear description, then
+commenting @agent on it to delegate. You can also create a PR when you want
+to propose a specific change direction.
+You can READ any repo you can see. You can only WRITE in repos where you
+have been granted collaborator access — if an API call fails with 403
+"permission denied", say so and stop trying other paths.` : ' You have no write access to Gitea — you can only observe task state.'}`;
+}
+
 export function reworkPrompt({ issue, pr, request }) {
   const guide = pr
     ? `Find the PR head branch: curl -s -H 'Authorization: token $AGENT_TOKEN' $GITEA_API/repos/$GITEA_REPO/pulls/${pr} | jq -r .head.ref
