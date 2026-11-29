@@ -54,6 +54,7 @@
  *   POST /api/chat     start a chat session {agent: 'pi'}
  *   GET  /api/chat/<id>/history   transcript of a dead session
  *   POST /api/chat/<id>/message   {message}
+ *   POST /api/chat/<id>/vote      {idx, option, dir} — cast a poll vote
  *   POST /api/chat/<id>/abort
  *   DELETE /api/chat/<id>
  *   GET  /api/tasks    JSON task list (?limit=N, default 100, max 1000)
@@ -80,7 +81,7 @@ import { readRegistry, backendModels, pickModel, piDefaultModel, bakedProviderId
 import { verifySignature, handleWebhook } from './webhook.mjs';
 import { giteaTheme } from './theme.mjs';
 import { liveAdd, liveRemove, liveBroadcast } from './live.mjs';
-import { chats, chatAuthed, chatJson, chatKill, createChat, chatMessage, chatAbort, CHAT_COOKIE, chatSessions, chatSessionRow, chatSessionByRowid, chatHistory, chatRowLive, chatRepos, persistentChat } from './chat.mjs';
+import { chats, chatAuthed, chatJson, chatKill, createChat, chatMessage, chatAbort, chatVote, CHAT_COOKIE, chatSessions, chatSessionRow, chatSessionByRowid, chatHistory, chatRowLive, chatRepos, persistentChat } from './chat.mjs';
 import { THEME_CSS, THEME_SCRIPT } from './ui/layout.mjs';
 import { androidRuns } from './gitea.mjs';
 import { statsData } from './ui/stats.mjs';
@@ -330,6 +331,23 @@ const server = http.createServer(async (req, res) => {
     if (!chatAuthed(req, url, res)) return chat401();
     try { await chatAbort(+chatAbortMatch[1]); send(200, 'application/json', '{"ok":true}'); }
     catch (e) { send(400, 'application/json', JSON.stringify({ error: e.message })); }
+    return;
+  }
+  // cast a poll vote (issue #40 §2) — the server echoes it as a poll_vote
+  // transcript event (logged + broadcast), so the tally is shared and
+  // survives reload
+  const chatVoteMatch = url.pathname.match(/^\/api\/chat\/(\d+)\/vote$/);
+  if (chatVoteMatch && req.method === 'POST') {
+    if (!chatAuthed(req, url, res)) return chat401();
+    let body = '';
+    req.on('data', (d) => { body += d; if (body.length > 256 * 1024) { send(413, 'text/plain', 'body too large'); req.destroy(); } });
+    req.on('end', async () => {
+      try {
+        const v = JSON.parse(body);
+        chatVote(+chatVoteMatch[1], v.idx, v.option, v.dir);
+        send(200, 'application/json', '{"ok":true}');
+      } catch (e) { send(400, 'application/json', JSON.stringify({ error: e.message })); }
+    });
     return;
   }
   const chatItemMatch = url.pathname.match(/^\/api\/chat\/(\d+)$/);

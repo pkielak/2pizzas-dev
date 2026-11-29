@@ -1,4 +1,4 @@
-import { parseLegacyLine } from './hl.mjs';
+import { parseLegacyLine, normRichQuestion, normRichDiff, normRichProgress, normRichStatus } from './hl.mjs';
 
 // Shared transcript-block accumulation — extracted from the chat view's
 // handle() so the task view can live-stream its log the SAME way. Both
@@ -21,6 +21,18 @@ import { parseLegacyLine } from './hl.mjs';
 const curUnsettled = (blocks, kind) => {
   const last = blocks[blocks.length - 1];
   return last && last.kind === kind && !last.settled ? last : null;
+};
+
+// whole persisted log (raw lines) → settled blocks. Feeds each line through
+// the SAME pushTranscriptLine() reducer the live views use, so a dead
+// session's transcript (and its poll tallies — the poll_vote events replay
+// in order) is built identically to the live view. Replaces the old
+// per-line parseLine().map() which could not let a poll_vote reach back and
+// mutate an earlier poll block.
+export const blocksFromLog = (lines) => {
+  const blocks = [];
+  for (const line of lines) pushTranscriptLine(blocks, line);
+  return blocks;
 };
 
 export const pushTranscriptLine = (blocks, line, hooks = {}) => {
@@ -102,6 +114,45 @@ export const pushTranscriptLine = (blocks, line, hooks = {}) => {
       blocks.push({ kind: 'tool', name: e.name, arg: String(e.arg).slice(0, 200) });
       onStatus(`running ${e.name}…`);
       break;
+    // interactive blocks (issue #40) — same normalization as the settled
+    // parse; a malformed event falls back to plain text
+    case 'question': case 'poll': {
+      settleThinking();
+      const q = normRichQuestion(e, e.type === 'poll' ? 'question' : 'prompt');
+      if (q) blocks.push(q);
+      break;
+    }
+    case 'diff': {
+      settleThinking();
+      const d = normRichDiff(e);
+      if (d) blocks.push(d);
+      break;
+    }
+    case 'progress': {
+      settleThinking();
+      const p = normRichProgress(e);
+      if (p) blocks.push(p);
+      break;
+    }
+    case 'status': {
+      settleThinking();
+      const s = normRichStatus(e);
+      if (s) blocks.push(s);
+      break;
+    }
+    case 'poll_vote': {
+      // shared tally (issue #40 §2): apply the delta to the matching poll
+      // block (correlated by the server-stamped idx). The event itself
+      // creates NO block — the log IS the store, so a reload/reconnect
+      // rebuilds the tally by replaying every poll_vote in order
+      const b = blocks.find((x) => x.kind === 'poll' && x.idx === e.idx);
+      if (b) {
+        const d = e.dir === -1 ? -1 : 1;
+        b.votes[e.option] = Math.max(0, (b.votes[e.option] || 0) + d);
+        if (b.votes[e.option] === 0) delete b.votes[e.option];
+      }
+      break;
+    }
     case 'tool_end':
       onStatus('thinking…');
       break;

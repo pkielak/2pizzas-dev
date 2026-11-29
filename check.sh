@@ -10,6 +10,7 @@
 #   bash -n          every tracked .sh
 #   shellcheck       every tracked .sh, parser-level errors only
 #   node --check     every tracked .mjs
+#   node unit tests  2pizzas/test/unit.test.mjs (zero-dep)
 #   jq empty         every tracked .json / .json.example
 #   docker compose   docker-compose.yml config validity (no daemon needed)
 #
@@ -49,6 +50,14 @@ while IFS= read -r f; do
   if ! out=$(node --check "$f" 2>&1); then bad "node --check $f — $out"; fi
 done < <(git ls-files '*.mjs')
 if [[ $n > 0 && $FAIL == 0 ]]; then ok "node --check: $n module(s)"; fi
+
+# 3b. unit tests — zero-dependency node (rich-event format, poll-vote
+#      reducer, the XSS-safe markdown renderer)
+if ! out=$(node 2pizzas/test/unit.test.mjs 2>&1); then
+  bad "node 2pizzas/test/unit.test.mjs"; printf '%s\n' "$out" | sed 's/^/    /'
+else
+  ok "unit tests: $(echo "$out" | tail -1)"
+fi
 
 # 4. JSON validity — config + .example templates (a broken
 #    models.json.example only surfaces at the next image build)

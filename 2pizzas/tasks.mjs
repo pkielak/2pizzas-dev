@@ -158,6 +158,10 @@ fi
     const delim = () => `EOF_${crypto.randomBytes(6).toString('hex')}`;
     const dPrompt = delim(), dPost = delim(), dJq = delim(), dOc = delim();
     // (dJq: the name is historical — it now carries the node filter)
+    // the filter scripts ship as SINGLE files (heredocs below) — prepend the
+    // shared rich-event module (rich.mjs, `export ` stripped) so
+    // richValid/extractRich live in ONE place
+    const richSrc = fs.readFileSync(path.join(assetsDir, 'rich.mjs'), 'utf8').replace(/^export /gm, '').replace(/\n+$/, '');
     const cloneSection = `echo '$ git clone ${t.repo}'
 git clone -q "$CLONE_URL" repo
 cd repo
@@ -177,10 +181,12 @@ cat > .2pizzas/post-comment.sh <<'${dPost}'
 ${fs.readFileSync(path.join(assetsDir, 'post-comment.sh'), 'utf8').replace(/\n+$/, '')}
 ${dPost}
 cat > .2pizzas/output_filter.mjs <<'${dJq}'
-${fs.readFileSync(path.join(assetsDir, 'output_filter.mjs'), 'utf8').replace(/\n+$/, '')}
+${richSrc}
+${fs.readFileSync(path.join(assetsDir, 'output_filter.mjs'), 'utf8').replace(/^#![^\n]*\n/, '').replace(/\n+$/, '')}
 ${dJq}
 cat > .2pizzas/opencode_filter.mjs <<'${dOc}'
-${fs.readFileSync(path.join(assetsDir, 'opencode_filter.mjs'), 'utf8').replace(/\n+$/, '')}
+${richSrc}
+${fs.readFileSync(path.join(assetsDir, 'opencode_filter.mjs'), 'utf8').replace(/^#![^\n]*\n/, '').replace(/\n+$/, '')}
 ${dOc}
 chmod +x .2pizzas/post-comment.sh
 cat > /tmp/prompt.txt <<'${dPrompt}'

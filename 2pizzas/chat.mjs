@@ -10,6 +10,7 @@ import { apiGet } from './gitea.mjs';
 import { pickModel } from './inference.mjs';
 import { redact } from './redact.mjs';
 import { liveBroadcast } from './live.mjs';
+import { extractRich } from './assets/rich.mjs';
 
 // ── chat sessions (long-lived sandboxed agent over RPC) ─────────────────────
 // The /chat UI talks to a LIVE pi inside a long-lived runsc container —
@@ -194,6 +195,12 @@ const chatLive = (c, ev) => {
 // a link. Reads (GETs of existing issues) are deliberately ignored: only
 // creations link.
 const GITEA_REF_RE = /https?:\/\/[^\s"'<>\\]+?\/(issues|pulls)\/(\d+)/;
+// interactive blocks (issue #40): the agent embeds the event JSON in a
+// ```json fence inside its markdown; the fence is stripped from the text
+// and each event is emitted as its own transcript line. A fence that does
+// not parse as a valid rich event is left in the text as a plain code block.
+// (richValid/extractRich live in assets/rich.mjs — shared with the two
+// task filters, imported above)
 const giteaRefFromTool = (tool, e) => {
   if (!tool || tool.name !== 'bash' || e.isError) return null;
   const cmd = tool.command || '';
@@ -245,8 +252,16 @@ const piLine = (c, raw) => {
       // replay clients get the block whole)
       const m = e.message || {};
       if (m.role !== 'assistant') return; // user echo, toolResult
-      const text = (m.content || []).filter((p) => p.type === 'text').map((p) => p.text).join('');
+      const { text, events } = extractRich(
+        (m.content || []).filter((p) => p.type === 'text').map((p) => p.text).join(''));
       if (text.trim()) chatSay(c, { type: 'text_block', text });
+      for (const ev of events) {
+        // stamp a stable per-session index on poll/question blocks so a
+        // later poll_vote event correlates to the right card (the agent's
+        // own id is optional and usually absent)
+        if (ev.type === 'poll' || ev.type === 'question') ev.idx = c.richSeq = (c.richSeq || 0) + 1;
+        chatSay(c, ev); // interactive blocks (issue #40)
+      }
       return;
     }
     case 'tool_execution_start':
@@ -623,6 +638,19 @@ export function chatAbort(id) {
   const c = chats.get(id);
   if (!c || c.dead) return;
   c.child.stdin.write(JSON.stringify({ type: 'abort' }) + '\n');
+}
+
+// cast a poll vote (issue #40 §2). The vote is a TRANSCRIPT event (chatSay):
+// logged, replayed on reconnect, broadcast to every client — the session
+// log IS the shared tally store. The client applies the delta to the
+// matching poll block (by idx) and a reload rebuilds the tally from the log.
+export function chatVote(id, idx, option, dir) {
+  const c = chats.get(id);
+  if (!c || c.dead) throw new Error('no such chat');
+  option = String(option ?? '').trim().slice(0, 200);
+  if (!option) throw new Error('empty option');
+  c.lastActive = Date.now();
+  chatSay(c, { type: 'poll_vote', idx: idx ?? null, option, dir: dir === -1 ? -1 : 1 });
 }
 
 // ── startup: the persistent (pinned) chat ──────────────────────────────────

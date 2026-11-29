@@ -4,8 +4,7 @@
   import { authUrl } from '../lib/chatauth.mjs';
   import { navigate } from '../lib/router.mjs';
   import { fmtTok } from '../lib/fmt.mjs';
-  import { parseLine } from '../lib/hl.mjs';
-  import { pushTranscriptLine } from '../lib/transcript.mjs';
+  import { pushTranscriptLine, blocksFromLog } from '../lib/transcript.mjs';
   import TranscriptBlocks from '../components/TranscriptBlocks.svelte';
   import EndedChat from '../components/EndedChat.svelte';
   import Loading from '../components/Loading.svelte';
@@ -70,7 +69,10 @@
     session = null;
     try {
       const h = await getJson(authUrl(`/api/chat/${sessionId}/history`));
-      hist = { session: h.session, blocks: (h.lines || []).map(parseLine).filter(Boolean), logMissing: h.logMissing, logError: h.logError };
+      // blocksFromLog replays the log through the live reducer — so a dead
+      // session's poll tallies (the poll_vote events) rebuild exactly as
+      // they did live, not just the settled blocks
+      hist = { session: h.session, blocks: blocksFromLog(h.lines || []), logMissing: h.logMissing, logError: h.logError };
     } catch (e) { err = e.message; }
   };
 
@@ -84,10 +86,10 @@
     }
   });
 
-  const sendMsg = async () => {
-    const t = draft.trim();
+  const sendMsg = async (t0) => {
+    const t = (t0 ?? draft).trim();
     if (!t) return;
-    draft = '';
+    if (t0 === undefined) draft = ''; // an answer click must not wipe a half-typed draft
     status = 'sending…'; // the bubble arrives via the stream echo
     try {
       await postJson(authUrl(`/api/chat/${sessionId}/message`), { message: t });
@@ -95,6 +97,28 @@
       blocks.push({ kind: 'error', message: e.message });
       status = '';
       scrollDown();
+    }
+  };
+
+  // interactive blocks (issue #40): answering a question posts the chosen
+  // option as a user message. Poll voting posts the delta(s) to the server,
+  // which echoes each as a poll_vote transcript event (logged + broadcast) —
+  // the tally is shared across clients and survives reload (issue §2). The
+  // card's local tally is NOT touched here; the server echo applies it
+  const castVote = (b, o, prev) => {
+    const post = (option, dir) =>
+      postJson(authUrl(`/api/chat/${sessionId}/vote`), { idx: b.idx, option, dir }).catch(() => {});
+    if (b.multi) {
+      // MULTI: the component has ALREADY toggled b.myVotes — post the
+      // matching delta for the clicked option only (no retraction of the
+      // user's other choices)
+      post(o, b.myVotes?.[o] ? 1 : -1);
+      return;
+    }
+    if (prev === o) post(o, -1); // un-vote
+    else {
+      if (prev) post(prev, -1); // switching: retract the previous option
+      post(o, 1);
     }
   };
 
@@ -127,7 +151,7 @@
       <a class="back chclose" href="#" onclick={close}>close</a>
     </div>
     <div id="msgs" bind:this={box} onscroll={onscroll}>
-      <TranscriptBlocks blocks={blocks} />
+      <TranscriptBlocks blocks={blocks} onAnswer={(_b, o) => sendMsg(o)} onVote={castVote} />
       {#if status}<div class="mstatus" key={status}>{status}</div>{/if}
       {#if ended}
         <div class="mend">session ended — <a href="/chat" onclick={(e) => { if (navigate('/chat')) e.preventDefault(); }}>back to chats</a> (transcript kept under past sessions)</div>

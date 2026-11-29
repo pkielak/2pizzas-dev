@@ -17,6 +17,12 @@ let buf = '';
 let lastMsg = null; // last assistant message (carries final usage + model)
 let lastTool = null; // full command — gitea_ref detection needs the flags
 const GITEA_REF_RE = /https?:\/\/[^\s"'<>\\]+?\/(issues|pulls)\/(\d+)/;
+// interactive blocks (issue #40): the agent embeds the event JSON in a
+// ```json fence inside its markdown; the fence is stripped from the text
+// and each event is emitted as its own transcript line. A fence that does
+// not parse as a valid rich event is left in the text as a plain code block.
+// richValid/extractRich come from assets/rich.mjs — inlined at the TOP of
+// this script by tasks.mjs (this file ships as a single self-contained file)
 
 const emit = (ev) =>
   process.stdout.write((typeof ev === 'string' ? ev : JSON.stringify(ev)) + '\n');
@@ -79,8 +85,10 @@ process.stdin.on('data', (d) => {
         if (m.role !== 'assistant') break; // user echo, toolResult
         lastMsg = m;
         // the assistant block is settled — all its text parts concatenated
-        const text = (m.content || []).filter((p) => p.type === 'text').map((p) => p.text).join('');
+        const { text, events } = extractRich(
+          (m.content || []).filter((p) => p.type === 'text').map((p) => p.text).join(''));
         if (text.trim()) emit({ type: 'text_block', text });
+        for (const ev of events) emit(ev); // interactive blocks (issue #40)
         emitUsage(m);
         break;
       }

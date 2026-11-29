@@ -329,6 +329,7 @@ function chatLine(l) {
     }
     case 'gitea_ref': return [{ pre: P.olives + ' 🔗 ' + C.reset, text: `${C.bold}${e.kind} #${e.number}${C.reset} ${C.cyan}${giteaUrl(e.url)}${C.reset}` }];
     case 'tool_call': return [{ pre: P.olives + ' ⚙ ' + C.reset, text: `${C.bold}${e.name}${C.reset} ${C.dim}${fit(e.arg || '', W() - 20)}${C.reset}` }];
+    case 'poll_vote': return [{ pre: C.dim, text: `vote · ${fit(e.option || '', W() - 12)}${e.dir === -1 ? ' (retracted)' : ''}` }];
     case 'settle': return [{ pre: C.dim, text: '─ done ─' }];
     case 'compacted': return [{ pre: C.dim, text: `─ compacted (${e.reason || 'threshold'}) ─` }];
     case 'error': return [{ pre: P.sauce + ' ✗ ', text: e.message || 'error' }];

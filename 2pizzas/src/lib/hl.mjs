@@ -1,33 +1,48 @@
 // Ported from the old server-side renderers (ui/chat.mjs, layout.mjs):
-// host-command chips, Gitea ref links, and transcript-line parsing.
+// transcript-line parsing. The text renderer moved to md.mjs (full
+// markdown — issue #40); the gitea helpers live there too and are
+// re-exported here so existing importers keep working.
 
-// re-point Gitea issue/PR URLs at THIS host (the agent sees container-
-// internal hostnames; the browser needs the operator's)
-const GITEA_RE = /^https?:\/\/[^/]+(\/[^#?]*?(?:\/issues|\/pulls)\/\d+)/;
-export const giteaHref = (u) => {
-  const m = GITEA_RE.exec(u || '');
-  return m ? location.protocol + '//' + location.hostname + ':3000' + m[1] : u;
+import { renderMarkdown, giteaHref, giteaRepoHref } from './md.mjs';
+export { renderMarkdown, giteaHref, giteaRepoHref };
+
+// raw text → safe HTML (the markdown renderer; the old chip/link rules
+// are built in)
+export const hlText = (raw) => renderMarkdown(raw);
+
+// interactive block normalization (issue #40) — shared by parseLine and
+// the live accumulator (transcript.mjs): a malformed event is DROPPED
+// (returns null → no block), never rendered as a broken card
+const normOptions = (o) =>
+  (Array.isArray(o) ? o : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 8);
+export const normRichQuestion = (e, promptKey) => {
+  const prompt = String(e[promptKey] ?? '').trim();
+  const options = normOptions(e.options);
+  if (!prompt || !options.length) return null;
+  return { kind: e.type === 'poll' ? 'poll' : 'question', id: e.id ?? null,
+    // idx: the server's per-session index for this block (chat.mjs stamps it
+    // on emit) — a poll_vote event correlates to the card by idx, not by the
+    // agent's optional id
+    idx: e.idx ?? null,
+    prompt, options, multi: !!e.multi,
+    answered: null, votes: {}, myVote: null };
 };
-
-// build a gitea URL for a repo path (owner/name) + optional sub-path
-export const giteaRepoHref = (repo, suffix = '') =>
-  location.protocol + '//' + location.hostname + ':3000/' + repo + (suffix ? '/' + suffix : '');
-
-// raw text → escaped HTML with host commands as chips and Gitea issue/PR
-// URLs as links (same rules as the old server renderer)
-export const hlText = (raw) => {
-  const esc = (s) =>
-    String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  raw = String(raw).replace(/\n{3,}/g, '\n\n'); // collapse excessive blank lines
-  let out = '', last = 0;
-  for (const m of raw.matchAll(/\.\/(setup\.sh\s+\S+|deploy\.sh)|https?:\/\/[^\s"'<>]+?\/(issues|pulls)\/\d+/g)) {
-    out += esc(raw.slice(last, m.index));
-    out += m[0].startsWith('./')
-      ? `<code class="cmdchip">${esc(m[1])}</code>`
-      : `<a class="glref" href="${esc(giteaHref(m[0]))}" target="_blank" rel="noopener">${esc(m[0])}</a>`;
-    last = m.index + m[0].length;
-  }
-  return out + esc(raw.slice(last));
+export const normRichDiff = (e) => {
+  const lines = (Array.isArray(e.lines) ? e.lines : [])
+    .filter((l) => l && typeof l === 'object' && typeof l.text === 'string' && typeof l.t === 'string')
+    .map((l) => ({ t: l.t, text: l.text })).slice(0, 500);
+  if (!lines.length) return null;
+  return { kind: 'diff', path: String(e.path ?? '').trim(), lines };
+};
+export const normRichProgress = (e) => {
+  const step = +e.step, total = +e.total;
+  if (!Number.isFinite(step) || !Number.isFinite(total) || total <= 0) return null;
+  return { kind: 'progress', step, total, label: String(e.label ?? '').trim() };
+};
+export const normRichStatus = (e) => {
+  const text = String(e.text ?? '').trim();
+  if (!text) return null;
+  return { kind: 'status', level: ['success', 'error', 'info'].includes(e.level) ? e.level : 'info', text };
 };
 
 // one transcript line (event JSON string or plain marker text) → a block
@@ -45,6 +60,11 @@ export const parseLine = (line) => {
     case 'text_block': return { kind: 'text', text: e.text, settled: true };
     case 'tool_call': return { kind: 'tool', name: e.name, arg: String(e.arg).slice(0, 200) };
     case 'gitea_ref': return { kind: 'ref', refKind: e.kind, number: e.number, url: e.url };
+    case 'question': case 'poll':
+      return normRichQuestion(e, e.type === 'poll' ? 'question' : 'prompt');
+    case 'diff': return normRichDiff(e);
+    case 'progress': return normRichProgress(e);
+    case 'status': return normRichStatus(e);
     case 'settle': return { kind: 'settle', text: 'settled' };
     case 'compacted': return { kind: 'compacted' };
     case 'error': return { kind: 'error', message: e.message };

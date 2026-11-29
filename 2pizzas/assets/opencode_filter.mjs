@@ -25,6 +25,12 @@ let lastTokens = null;
 let failed = false;
 const emit = (ev) =>
   process.stdout.write((typeof ev === 'string' ? ev : JSON.stringify(ev)) + '\n');
+// interactive blocks (issue #40): the agent embeds the event JSON in a
+// ```json fence inside its markdown; the fence is stripped from the text
+// and each event is emitted as its own transcript line. A fence that does
+// not parse as a valid rich event is left in the text as a plain code block.
+// richValid/extractRich come from assets/rich.mjs — inlined at the TOP of
+// this script by tasks.mjs (this file ships as a single self-contained file)
 // emit a live `[2pizzas] usage:` marker on every step_finish so the UI's
 // live tail shows a token count that climbs as the run progresses (2pizzas
 // stores the LAST one it sees, which equals the final total)
@@ -56,8 +62,9 @@ process.stdin.on('data', (d) => {
       case 'text':
         // the part's full text (opencode does not stream deltas) — a settled block
         {
-          const text = e.part?.text ?? '';
+          const { text, events } = extractRich(e.part?.text ?? '');
           if (text.trim()) emit({ type: 'text_block', text });
+          for (const ev of events) emit(ev); // interactive blocks (issue #40)
         }
         break;
       case 'step_finish':

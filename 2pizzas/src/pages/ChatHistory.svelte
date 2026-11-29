@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { authUrl } from '../lib/chatauth.mjs';
   import { getJson } from '../lib/api.mjs';
-  import { parseLine } from '../lib/hl.mjs';
+  import { blocksFromLog } from '../lib/transcript.mjs';
   import EndedChat from '../components/EndedChat.svelte';
   import Loading from '../components/Loading.svelte';
 
@@ -15,7 +15,10 @@
   onMount(async () => {
     try {
       const h = await getJson(authUrl(`/api/chat/r${rowid}/history`));
-      hist = { session: h.session, blocks: (h.lines || []).map(parseLine).filter(Boolean), logMissing: h.logMissing, logError: h.logError };
+      // blocksFromLog replays the log through the live reducer — so a dead
+      // session's poll tallies (the poll_vote events) rebuild exactly as
+      // they did live, not just the settled blocks
+      hist = { session: h.session, blocks: blocksFromLog(h.lines || []), logMissing: h.logMissing, logError: h.logError };
     } catch (e) { err = e.message; }
   });
 </script>
