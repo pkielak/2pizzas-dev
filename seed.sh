@@ -203,6 +203,52 @@ log "Template flag on $TEMPLATE_REPO"
 api -X PATCH -d '{"template":true}' "$GITEA_URL/api/v1/repos/$ADMIN_USER/$TEMPLATE_REPO" >/dev/null
 echo "template: true"
 
+# ── 4b. branch protection on main (issue #42) ─────────────────────
+# Gitea 1.27's branch-protection API is the pattern-rule
+# /repos/{owner}/{repo}/branch_protections — the old
+# /branches/{branch}/protect endpoint no longer exists (a PUT falls
+# through to the branch-UPDATE route and 422s on new_commit_id). The
+# status check gates the MERGE: a PR whose head commit has no green
+# status matching every required context cannot be merged (direct
+# pushes are NOT status-gated in Gitea — the gate is merge-side).
+# Force-push stays allowed for $ADMIN_USER only — seed.sh re-runs
+# `git push -f` to main and that must keep working on a protected
+# instance. The contexts are the full status strings the runner posts
+# (`<workflow> / <job> (event)`); matching is glob, exact here.
+# The jq filter is the single source of truth — its shape is pinned by
+# test/seed-branch-protection.test.mjs.
+BP_JQ_FILTER='{
+  rule_name: "main",
+  priority: 0,
+  enable_push: true,
+  enable_push_whitelist: false,
+  enable_force_push: true,
+  enable_force_push_allowlist: true,
+  force_push_allowlist_usernames: [$u],
+  enable_merge_whitelist: false,
+  enable_status_check: true,
+  status_check_contexts: ["Check / check (pull_request)", "Security scan / security (pull_request)"]
+}'
+bp_json() { jq -n --arg u "$ADMIN_USER" "$BP_JQ_FILTER"; }
+
+log "Branch protection: $ADMIN_REPO/main"
+if api "$GITEA_URL/api/v1/repos/$ADMIN_USER/$ADMIN_REPO/branch_protections" 2>/dev/null \
+    | jq -e '.[] | select(.rule_name == "main")' >/dev/null; then
+  if api -X PATCH -d "$(bp_json)" "$GITEA_URL/api/v1/repos/$ADMIN_USER/$ADMIN_REPO/branch_protections/main" >/dev/null; then
+    echo "branch protection main: ok (settings refreshed)"
+  else
+    echo "branch protection main: PATCH FAILED — Gitea API rejected the update (check: docker logs gitea)" >&2
+    exit 1
+  fi
+else
+  if api -X POST -d "$(bp_json)" "$GITEA_URL/api/v1/repos/$ADMIN_USER/$ADMIN_REPO/branch_protections" >/dev/null; then
+    echo "branch protection main: created (merge gated on Check + Security scan)"
+  else
+    echo "branch protection main: CREATE FAILED — Gitea API rejected the rule (check: docker logs gitea)" >&2
+    exit 1
+  fi
+fi
+
 # ── 5. runner registration tokens ──────────────────────────────────
 # my-runner (plain CI jobs, ubuntu-latest) + android-runner (label
 # `android`, gitea-android job image). Agent tasks no longer use runners —
