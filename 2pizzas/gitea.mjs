@@ -13,6 +13,36 @@ export async function apiGet(p, opts = {}) {
   return res.json();
 }
 
+// page through a LIST endpoint. Gitea's `limit` caps a single page — a repo
+// with >50 open PRs / issues would otherwise be judged from a partial list
+// (a milestone read as complete, a release PR missed). `p` carries its own
+// query params (state, milestone_id…) WITHOUT limit/page; the helper appends
+// limit=50&page=N and concatenates until a short page. `get` is injectable
+// (defaults to apiGet) for tests.
+export async function apiList(p, opts = {}, get = apiGet) {
+  const sep = p.includes('?') ? '&' : '?';
+  const out = [];
+  let page = 1;
+  for (;;) {
+    const batch = await get(`${p}${sep}limit=50&page=${page}`, opts);
+    if (!Array.isArray(batch) || batch.length === 0) break;
+    out.push(...batch);
+    if (batch.length < 50) break;
+    page++;
+  }
+  return out;
+}
+
+// raw-text GET (e.g. a PR diff — Accept: text/plain) — apiGet is JSON-only
+export async function apiGetRaw(p, opts = {}) {
+  const res = await fetch(`${CFG.giteaApi}${p}`, {
+    headers: { Authorization: `token ${opts.token}`, ...(opts.headers || {}) },
+  });
+  if (res.status === 404 && opts.ok404) return null;
+  if (!res.ok) throw new Error(`GET ${p} → ${res.status}`);
+  return res.text();
+}
+
 // android builds: the runs API doesn't expose the runner/label — that
 // lives on the JOBS — so a run is an "android build" iff one of its jobs
 // carries the `android` label (same opt-in the runner uses: runs-on: android)

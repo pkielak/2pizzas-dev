@@ -65,6 +65,10 @@ export const CFG = {
     review: process.env.AGENT_IMAGE_REVIEW || 'agent-sandbox:review',
   },
   reviewMaxRounds: +(process.env.REVIEW_MAX_ROUNDS || 3),
+  // auto-merge CI gate (issue #54): poll the PR head-SHA statuses until
+  // green; after ciTimeoutMs a "CI unknown" comment is posted and no merge
+  ciTimeoutMs: +(process.env.CI_TIMEOUT_MINUTES || 30) * 60_000,
+  ciPollMs: +(process.env.CI_POLL_SECONDS || 30) * 1000,
   // legacy sender — old instances have comments/commits by the dormant
   // "bot" user; keep it on the no-self-react list (fresh instances: no such user)
   botLogin: 'bot',

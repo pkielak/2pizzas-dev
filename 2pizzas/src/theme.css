@@ -159,6 +159,14 @@ a.item:hover .l2,a.item:hover .meta,.item.chatrow:hover .l2,.item.chatrow:hover 
 .hook{font-weight:400;font-size:12.5px}.hook.ok{color:var(--olives-dark);font-weight:700}.hook.bad{color:var(--sauce-dark);font-weight:700}
 .del{cursor:pointer;font-size:13px;margin-left:8px;color:var(--faint);font-weight:900}
 .del:hover{color:var(--sauce)}
+/* row carrying its OWN controls (the /repos rows: release-mode select +
+   cut-release button) — the inner repo link is a plain .l1, not .item */
+a.l1{color:inherit;text-decoration:none;cursor:pointer}
+a.l1:hover{color:var(--sauce)}
+.ctl{display:flex;align-items:center;gap:8px;margin-top:7px;flex-wrap:wrap}
+.mode{background:var(--surface);border:2px solid var(--line);color:var(--muted);border-radius:0;padding:3px 6px;font:700 11.5px var(--font-mono)}
+.cut{background:var(--surface);border:2px solid var(--line);color:var(--ink);border-radius:0;padding:4px 12px;cursor:pointer;font:800 11.5px var(--font-mono);text-transform:uppercase;box-shadow:3px 3px 0 var(--shadow)}
+.cut:hover{background:var(--cheese);color:var(--cheese-ink);transform:translate(1px,1px);box-shadow:2px 2px 0 var(--shadow)}
 .grantbtn{margin-left:auto;background:var(--surface);border:2px solid var(--line);color:var(--ink);border-radius:0;padding:4px 12px;cursor:pointer;font:800 11.5px var(--font-mono);text-transform:uppercase;box-shadow:3px 3px 0 var(--shadow)}
 .grantbtn:hover{background:var(--cheese);color:var(--cheese-ink);transform:translate(1px,1px);box-shadow:2px 2px 0 var(--shadow)}
 .grantbtn.revoke:hover{background:var(--red-tint);color:var(--sauce-dark)}

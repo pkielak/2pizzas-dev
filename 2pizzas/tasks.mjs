@@ -5,9 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { CFG, MARKER } from './config.mjs';
 import { db, readLog, logPath } from './db.mjs';
-import { apiGet, apiPost } from './gitea.mjs';
+import { apiGet, apiGetRaw, apiPost } from './gitea.mjs';
 import { pickModel, checkBakedSync } from './inference.mjs';
-import { stripMention, commentPrompt, reviewPrompt, agentReviewPrompt, reworkPrompt } from './prompts.mjs';
+import { stripMention, commentPrompt, reviewPrompt, agentReviewPrompt, reworkPrompt, formatPrDiff } from './prompts.mjs';
+import { ciGatePoll, autoMergeDecision } from './release.mjs';
 import { execFileP } from './util.mjs';
 import { enqueueReview, enqueueRework, onTaskFailure } from './queue.mjs';
 import { setKick, kick } from './kick.mjs';
@@ -47,19 +48,40 @@ async function runTask(t) {
       t.kind === 'rework'
         ? t.body ?? ''                                    // the reviewer's concerns
         : stripMention(t.body ?? '', parent?.agent ?? t.agent);
+
+    // 1b. context pre-loading (issue #54): repo, base branch, and the PR
+    //     diff are fetched SERVER-SIDE and inlined into the prompt — the
+    //     agent starts already knowing its context (no discovery tokens).
+    //     Best-effort: on API trouble the prompt degrades to no header.
+    let ctx = null;
+    try {
+      const prNum = isPull ? t.issue : (t.kind === 'agent-review' || t.kind === 'rework' ? t.pr : null);
+      if (prNum) {
+        const pr = await apiGet(`/repos/${t.repo}/pulls/${prNum}`, { token: id.token, ok404: true });
+        if (pr) {
+          const raw = await apiGetRaw(`/repos/${t.repo}/pulls/${prNum}/diff`,
+            { token: id.token, ok404: true, headers: { accept: 'text/plain' } });
+          ctx = { repo: t.repo, base: pr.base?.ref || 'develop', pr: prNum, diff: formatPrDiff(raw) };
+        }
+      }
+      if (!ctx)
+        ctx = { repo: t.repo, base: (await apiGet(`/repos/${t.repo}/branches/develop`, { token: id.token, ok404: true })) ? 'develop' : 'main' };
+    } catch (e) { say(`[2pizzas] context pre-load: ${e.message}\n`); }
+
     const prompt =
       t.kind === 'review'
-          ? reviewPrompt({ issue: t.issue, request, cpath: t.cpath, line: t.line })
+          ? reviewPrompt({ issue: t.issue, request, cpath: t.cpath, line: t.line, ctx })
           : t.kind === 'agent-review'
             ? agentReviewPrompt({
                 issue: t.issue,
                 pr: t.pr ?? null,
                 refs: parseRefs(parent ? readLog(parent.id) : ''),
                 request,
+                ctx,
               })
             : t.kind === 'rework'
-              ? reworkPrompt({ issue: t.issue, pr: t.pr ?? null, request })
-              : commentPrompt({ issue: t.issue, title: issueInfo.title, body: issueInfo.body, isPull, request });
+              ? reworkPrompt({ issue: t.issue, pr: t.pr ?? null, request, ctx })
+              : commentPrompt({ issue: t.issue, title: issueInfo.title, body: issueInfo.body, isPull, request, ctx });
 
     // 2a. model selection — walk the inference backends by priority
     //     (inference.json). Backends that report load state (llama.cpp
@@ -312,7 +334,15 @@ async function afterTask(t) {
     console.log(`[review] task ${t.id}: review posted on ${t.repo}#${t.issue}`);
     const v = /<!-- review:(pass|fail) -->/.exec(body);
     if (!v) { console.log(`[review] task ${t.id}: no verdict marker in review — chain stops`); return; }
-    if (v[1] === 'pass') { console.log(`[review] task ${t.id}: verdict=pass`); return; }
+    if (v[1] === 'pass') {
+      console.log(`[review] task ${t.id}: verdict=pass`);
+      // auto-merge (issue #54): poll CI on the head SHA (30 min cap), then
+      // squash-merge the PR into its base branch. Fire-and-forget — the
+      // poll must not block the task pump. Acts on THIS round's verdict —
+      // the chain is sequential, so a later round's verdict is the latest.
+      autoMerge(t).catch((e) => console.error(`[automerge] task ${t.id}: ${e.message}`));
+      return;
+    }
     const round = t.round ?? 1;
     if (round >= CFG.reviewMaxRounds) {
       await apiPost(`/repos/${t.repo}/issues/${t.issue}/comments`, {
@@ -329,6 +359,74 @@ async function afterTask(t) {
   if (['comment', 'review', 'rework'].includes(t.kind)) {
     const logText = readLog(t.id);
     if (parseRefs(logText).length) enqueueReview(t, logText);
+  }
+}
+
+// ── auto-merge (issue #54): review pass + CI green → squash-merge ──────────
+// The CI gate is the Gitea statuses of the PR head SHA (deterministic,
+// repo-agnostic — not actions-runs parsing). Empty = green (a repo without
+// CI workflows). Red → no merge + a status comment; pending past the 30-min
+// cap → "CI unknown" + no merge. A merge failure (conflict) leaves the PR
+// for a human — the task stays success (the review passed). The linked
+// issue closes via the PR's own `Closes #N` on merge.
+async function autoMerge(t) {
+  if (!t.pr) { console.log(`[automerge] task ${t.id}: verdict=pass but no PR — nothing to merge`); return; }
+  const tok = { token: CFG.adminToken };
+  const postTok = { token: CFG.review.postToken }; // comments post as the review user
+  // declared FIRST — every guard path below (including the not-develop
+  // skip) posts a status comment through it
+  const comment = (body) => apiPost(`/repos/${t.repo}/issues/${t.issue}/comments`, { body: `${body}\n\n${MARKER}` }, postTok)
+    .catch((e) => console.error(`[automerge] status comment: ${e.message}`));
+  const pr = await apiGet(`/repos/${t.repo}/pulls/${t.pr}`, tok);
+  // the guard is a pure decision (release.mjs, tested): main is NEVER
+  // written by 2pizzas (spec Non-goals / Requirement 1) — it moves only via
+  // human-merged release PRs. A legacy main-based feature PR that lands in
+  // the review chain gets a pass + green CI — do NOT merge it straight into
+  // main; leave it for a human (with a status comment).
+  switch (autoMergeDecision({ merged: pr.merged, state: pr.state, baseRef: pr.base.ref })) {
+    case 'skip-merged':
+      console.log(`[automerge] PR #${t.pr} already merged — skip`);
+      return;
+    case 'skip-closed':
+      console.log(`[automerge] PR #${t.pr} closed unmerged — skip`);
+      return;
+    case 'left-for-human':
+      await comment(`[2pizzas] Review passed, but PR #${t.pr} targets \`${pr.base.ref}\` (not \`develop\`) — 2pizzas never merges into main directly (main moves only via human-merged release PRs). Left for a human.`);
+      console.log(`[automerge] PR #${t.pr} targets ${pr.base.ref} (not develop) — not auto-merged`);
+      return;
+  }
+  const sha = pr.head.sha;
+  const deadline = Date.now() + CFG.ciTimeoutMs;
+  for (;;) {
+    // a Gitea fetch FAILURE is not "no CI": ciGatePoll treats it as unknown
+    // (keep polling), never green — a single transient API error must not
+    // bypass the gate. Gitea returns 200 + [] when no statuses exist, so
+    // only a real fetch failure lands in the catch.
+    let statuses = null;
+    let fetched = false;
+    try { statuses = await apiGet(`/repos/${t.repo}/statuses/${sha}`, tok); fetched = true; }
+    catch { /* transient API failure — keep polling */ }
+    const d = ciGatePoll({ fetched, statuses, now: Date.now(), deadline });
+    if (d === 'merge') break;
+    if (d === 'red') {
+      await comment(`[2pizzas] Review passed, but CI is RED on \`${sha.slice(0, 8)}\` — not auto-merged. A human can merge PR #${t.pr} manually.`);
+      console.log(`[automerge] PR #${t.pr}: CI red — no merge`);
+      return;
+    }
+    if (d === 'timeout') {
+      await comment(`[2pizzas] Review passed, but CI is still PENDING after ${Math.round(CFG.ciTimeoutMs / 60000)} min — status unknown, not auto-merged. A human can merge PR #${t.pr} manually.`);
+      console.log(`[automerge] PR #${t.pr}: CI timed out — no merge`);
+      return;
+    }
+    await new Promise((r) => setTimeout(r, CFG.ciPollMs));
+  }
+  try {
+    await apiPost(`/repos/${t.repo}/pulls/${t.pr}/merge`, { merge_style: 'squash' }, tok);
+    await comment(`[2pizzas] Review passed + CI green → auto-merged PR #${t.pr} into \`${pr.base.ref}\` (squash). The linked issue closes via the PR's Closes #N.`);
+    console.log(`[automerge] PR #${t.pr} → merged into ${pr.base.ref} (squash)`);
+  } catch (e) {
+    await comment(`[2pizzas] Review passed + CI green, but the auto-merge failed (${e.message}) — a human should merge PR #${t.pr}.`);
+    console.log(`[automerge] PR #${t.pr}: merge failed (${e.message}) — left for a human`);
   }
 }
 

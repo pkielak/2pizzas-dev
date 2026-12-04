@@ -1,25 +1,54 @@
 // ── agent prompts ────────────────────────────────────────────────────────────
 
+// ── context pre-loading (issue #54) ─────────────────────────────────────────
+// The task prompt carries the repo, the base branch, and the PR diff UP
+// FRONT — the agent starts already knowing its context (no discovery
+// tokens). The diff is token-bounded: over the cap it falls back to a changed-file
+// list + a note (never a silent truncation).
+export const DIFF_CAP_LINES = 2000;
+
+export function formatPrDiff(diff) {
+  if (typeof diff !== 'string' || !diff.trim()) return '';
+  const lines = diff.split('\n');
+  if (lines.length <= DIFF_CAP_LINES) return diff.replace(/\n+$/, '');
+  const files = [...new Set([...diff.matchAll(/^diff --git a\/\S+ b\/\S+/gm)]
+    .map((m) => m[0].split(' ')[2].slice(2)))];
+  const list = files.length
+    ? `Changed files:\n${files.map((f) => `- ${f}`).join('\n')}`
+    : 'Changed file list unavailable.';
+  return `… diff too large (${lines.length} lines > ${DIFF_CAP_LINES} cap) — changed files only:\n${list}`;
+}
+
+// ctx = { repo, base, pr?, diff? } — the header every task prompt carries
+export function contextHeader(ctx) {
+  if (!ctx) return '';
+  const lines = [`Repo: ${ctx.repo}`, `Base branch: ${ctx.base}`];
+  if (ctx.pr) lines.push(`PR: #${ctx.pr}`);
+  if (ctx.diff) lines.push(`PR diff:\n${ctx.diff}`);
+  return `CONTEXT (pre-loaded — use it, do not rediscover):\n${lines.join('\n')}\n`;
+}
+
 export function stripMention(body, agent) {
   return body.replace(new RegExp(`@${agent}[ \\t]*`, 'g'), '').trim();
 }
 
-export function commentPrompt({ issue, title, body, isPull, request }) {
+export function commentPrompt({ issue, title, body, isPull, request, ctx }) {
+  const base = ctx?.base || 'develop';
   const guide = isPull
     ? `The comment is on PULL REQUEST #${issue}.
 Find its head branch: curl -s -H 'Authorization: token $AGENT_TOKEN' $GITEA_API/repos/$GITEA_REPO/pulls/${issue} | jq -r .head.ref
 Then: git fetch origin pull/${issue}/head && git checkout FETCH_HEAD
-Before pushing, keep the branch on the current main head: git fetch origin main; if main has advanced, git rebase origin/main, resolve any conflicts, then push with --force-with-lease (rule 8 in AGENT_RULES.md).
+Before pushing, keep the branch on the current ${base} head: git fetch origin ${base}; if ${base} has advanced, git rebase origin/${base}, resolve any conflicts, then push with --force-with-lease (rule 8 in AGENT_RULES.md).
 Make the requested changes, commit, and push to that head branch (use --force-with-lease only if you had to rebase).`
     : `The comment is on ISSUE #${issue} (not a PR).
 If your work produces commits, push a branch and open a PR from it:
-POST $GITEA_API/repos/$GITEA_REPO/pulls with JSON {"title": ..., "head": "<branch>", "base": "main"} (Authorization: token $AGENT_TOKEN).
+POST $GITEA_API/repos/$GITEA_REPO/pulls with JSON {"title": ..., "head": "<branch>", "base": "${base}"} (Authorization: token $AGENT_TOKEN).
 Follow the naming and branch rules in AGENT_RULES.md (branch issue/<N>-<desc>; if an open PR already references this issue, push to its head branch — one branch per issue); PR title 'issue/<N>: <issue title>', body contains Closes #<N>.
 Implement per the SELECTED workflow (AGENT_RULES.md §11): read the issue's Workflow field first, then the repo default in WORKFLOW.md (precedence: issue selection > WORKFLOW.md). SDD → draft + get the spec approved in specs/ BEFORE writing code; TDD → commit a failing test first, then the implementation.`;
   return `Issue/PR: #${issue} — ${title}
 Issue body:
 ${body}
-
+${contextHeader(ctx)}
 User request: ${request}
 ${guide}
 
@@ -37,10 +66,10 @@ if none of the following happens, so do not end without it:
 `;
 }
 
-export function reviewPrompt({ issue, request, cpath, line }) {
+export function reviewPrompt({ issue, request, cpath, line, ctx }) {
   return `A reviewer left an inline comment in PR #${issue}${cpath ? ` on ${cpath}` : ''}${line ? ` at line ${line}` : ''}:
 ${request}
-
+${contextHeader(ctx)}
 Find the PR head branch: curl -s -H 'Authorization: token $AGENT_TOKEN' $GITEA_API/repos/$GITEA_REPO/pulls/${issue} | jq -r .head.ref
 Then: git fetch origin pull/${issue}/head && git checkout FETCH_HEAD
 Address the review comment: make the changes, commit, and push to the head branch.
@@ -56,7 +85,11 @@ bash .2pizzas/post-comment.sh ${issue} /tmp/reply.md`;
 // It writes the review to /tmp/reply.md; the bootstrap echoes the file into
 // the task log between [2pizzas] review-body-* markers and 2pizzas posts the
 // comment itself (afterTask) + parses the verdict marker from it.
-export function agentReviewPrompt({ issue, pr, refs, request }) {
+export function agentReviewPrompt({ issue, pr, refs, request, ctx }) {
+  // base defaults to develop (consistent with commentPrompt/reviewPrompt) —
+  // the refs-based (no-PR) scope diffs against origin/<base>, so a main
+  // fallback would pull develop's commits into the review diff.
+  const base = ctx?.base || 'develop';
   const scope = pr
     ? `The work is in PR #${pr}:
 BASE=$(curl -s -H "Authorization: token $AGENT_TOKEN" "$GITEA_API/repos/$GITEA_REPO/pulls/${pr}" | jq -r .base.ref)
@@ -64,12 +97,12 @@ git fetch origin "pull/${pr}/head" && git checkout FETCH_HEAD && git fetch origi
 Review the diff: git diff "origin/\${BASE}"...HEAD`
     : refs.map((r) =>
         r.old.replace(/0/g, '') === ''
-          ? `git fetch origin "\${r.ref#refs/heads/}" && git diff $(git merge-base origin/main ${r.new})..${r.new}`
+          ? `git fetch origin "\${r.ref#refs/heads/}" && git diff $(git merge-base origin/${base} ${r.new})..${r.new}`
           : `git fetch origin "\${r.ref#refs/heads/}" && git diff ${r.old}..${r.new}`
       ).join('\n');
   return `You are a CODE REVIEWER. Another agent implemented the change; you review it.
 
-${scope}
+${contextHeader(ctx)}${scope}
 
 Original request (what the change was supposed to do):
 ${request}
@@ -174,15 +207,16 @@ have been granted collaborator access — if an API call fails with 403
 "permission denied", say so and stop trying other paths.` : ' You have no write access to Gitea — you can only observe task state.'}`;
 }
 
-export function reworkPrompt({ issue, pr, request }) {
+export function reworkPrompt({ issue, pr, request, ctx }) {
   const guide = pr
     ? `Find the PR head branch: curl -s -H 'Authorization: token $AGENT_TOKEN' $GITEA_API/repos/$GITEA_REPO/pulls/${pr} | jq -r .head.ref
 Then: git fetch origin pull/${pr}/head && git checkout FETCH_HEAD
 Address the concerns: make the changes, commit, and push to the head branch.`
     : 'Address the concerns: make the changes, commit, and push.';
+  // request = the FULL review comment (the reviewer's concerns, verbatim)
   return `A code reviewer reviewed your work${pr ? ` on PR #${pr}` : ''} and raised concerns:
 ${request}
-
+${contextHeader(ctx)}
 ${guide}
 
 REQUIRED FINISH — the task is marked FAILED and an error note is posted on the issue

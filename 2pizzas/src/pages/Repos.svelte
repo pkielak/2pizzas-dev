@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { live } from '../lib/live.mjs';
-  import { getJson } from '../lib/api.mjs';
+  import { getJson, postJson, patchJson } from '../lib/api.mjs';
   import { giteaRepoHref } from '../lib/hl.mjs';
   import Loading from '../components/Loading.svelte';
 
@@ -24,6 +24,22 @@
       else alert((await r.json().catch(() => ({}))).error || `request failed: ${r.status}`);
     } catch (e) { alert(e.message); }
   };
+
+  // git-flow (issue #54): cut a release — branch release/vX.Y from develop
+  // head + a PR into main (human-merged; 2pizzas tags after the merge)
+  const cut = async (repo) => {
+    const v = prompt(`release version for ${repo} (e.g. 1.2):`);
+    if (v === null) return;
+    try {
+      const r = await postJson(`/api/repos/${encodeURIComponent(repo)}/release`, { version: v });
+      alert(`release ${r.version} → PR #${r.pr}${r.created ? '' : ' (existing — branch/PR already there)'}`);
+    } catch (e) { alert(e.message); }
+  };
+  const setMode = async (repo, mode) => {
+    // the /mode route is PATCH-only — postJson (POST) would 404
+    try { await patchJson(`/api/repos/${encodeURIComponent(repo)}/mode`, { mode }); load(); }
+    catch (e) { alert(e.message); }
+  };
 </script>
 
 {#if err}
@@ -41,15 +57,23 @@
   </p>
   <div class="list">
     {#each data.repos as r (r.repo)}
-      <a class="item" href={giteaRepoHref(r.repo)}>
-        <div class="l1">
+      <div class="item">
+        <a class="l1" href={giteaRepoHref(r.repo)}>
           {r.repo}
           <span class="meta">{r.auto ? `auto · ${r.added ?? ''}` : 'env'}</span>
           {#if r.auto}<span class="del" title="remove from managed repos"
             onclick={(e) => { e.preventDefault(); e.stopPropagation(); del(r.repo); }}>✕</span>{/if}
-        </div>
+        </a>
         <div class="l2">{r.tot} tasks ({r.ok} ok / {r.bad} failed) · last activity: {r.last ?? '—'}</div>
-      </a>
+        <div class="ctl">
+          <select class="mode" title="release mode — manual cut, or auto-cut when a milestone completes"
+            value={r.mode} onchange={(e) => setMode(r.repo, e.target.value)}>
+            <option value="manual">release: manual</option>
+            <option value="milestone">release: milestone</option>
+          </select>
+          <button class="cut" onclick={() => cut(r.repo)}>cut release</button>
+        </div>
+      </div>
     {/each}
     <div class="item">
       <div class="l2">

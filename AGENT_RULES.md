@@ -20,10 +20,16 @@ Format: `issue/<N>-<kebab-short-description>`
 
 - `N` = the issue number.
 - Description: 2–5 words, kebab-case, derived from the issue title.
+- Feature PRs base on `develop` (2pizzas auto-creates it from the current
+  `main` head in every managed repo, and auto-merges reviewed + CI-green
+  PRs into it). `main` is the release branch — never a feature target.
 
 Examples:
 - `issue/34-kanban-board-layout`
 - `issue/41-fix-mobile-overflow`
+
+`release/*` branches are bot/human-only — work agents never create, push to,
+or rebase against them.
 
 ## 3. One branch per issue (default)
 
@@ -49,15 +55,16 @@ Examples:
 
 ## 7. No force-push (except rebasing own work)
 
-- `--force-with-lease` only when rebasing your own commits on top of updated main.
+- `--force-with-lease` only when rebasing your own commits on top of updated develop.
 - Never force-push a branch that another agent or human has pushed to.
 
-## 8. Stay on the current main head
+## 8. Stay on the current develop head
 
-- Before you start, and again right before pushing, verify your branch is based on the current `main` head: `git fetch origin main` then `git merge-base --is-ancestor origin/main HEAD`.
-- If `main` has advanced (the check fails), resync: `git rebase origin/main` and resolve any conflicts.
+- Before you start, and again right before pushing, verify your branch is based on the current `develop` head: `git fetch origin develop` then `git merge-base --is-ancestor origin/develop HEAD`.
+- If `develop` has advanced (the check fails), resync: `git rebase origin/develop` and resolve any conflicts.
 - Push with `--force-with-lease` after rebasing (allowed for your own commits — see rule 7).
 - Keep the branch mergeable at all times; never leave a stale branch that will conflict at merge time.
+- `main` moves only via release PRs (human-merged) — do not open feature PRs against it and never push to it directly.
 
 ## 9. Spec-driven development (SDD)
 

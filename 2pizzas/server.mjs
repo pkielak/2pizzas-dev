@@ -76,7 +76,9 @@ import { StringDecoder } from 'node:string_decoder';
 import { CFG, isHostLocal } from './config.mjs';
 import { db, logPath } from './db.mjs';
 import { execFileP, dockerNames, pagesStatus } from './util.mjs';
-import { managedRepos } from './repos.mjs';
+import { managedRepos, releaseMode, setReleaseMode } from './repos.mjs';
+import { normalizeVersion } from './release.mjs';
+import { cutRelease } from './releasewatch.mjs';
 import { readRegistry, backendModels, pickModel, piDefaultModel, bakedProviderIds, bakedModelTables, addBackend, updateBackend, deleteBackend, moveBackend, probeBackend } from './inference.mjs';
 import { verifySignature, handleWebhook } from './webhook.mjs';
 import { giteaTheme } from './theme.mjs';
@@ -94,6 +96,7 @@ import { activeCount, cancelTask } from './tasks.mjs';
 import { kick } from './kick.mjs';
 import './poll.mjs';
 import './live.mjs';
+import './releasewatch.mjs'; // side effect: the tag-on-merge + milestone-cut watcher
 
 
 const server = http.createServer(async (req, res) => {
@@ -525,7 +528,7 @@ const server = http.createServer(async (req, res) => {
         db.prepare('SELECT MAX(created_at) t FROM tasks WHERE repo=?').get(r).t,
         db.prepare('SELECT added_at FROM managed_repos WHERE owner=? AND name=?').get(...r.split('/'))?.added_at,
       ];
-      return { repo: r, auto: !CFG.repos.includes(r), added, tot, ok, bad, last };
+      return { repo: r, auto: !CFG.repos.includes(r), added, tot, ok, bad, last, mode: releaseMode(r) };
     });
     return send(200, 'application/json', JSON.stringify({ webhook, repos }));
   }
@@ -581,6 +584,32 @@ const server = http.createServer(async (req, res) => {
       },
       pagesSites: CFG.pagesSites.map((s) => { const [repo, port] = s.split(':'); return { repo, port }; }),
     }));
+  }
+  // ── git-flow release cuts (issue #54) — below readJson's declaration ──
+  // POST /api/repos/<owner>/<name>/release {version} — cut release/vX.Y from
+  // develop head + a PR into main (human-merged; 2pizzas tags after merge)
+  const repoReleaseMatch = url.pathname.match(/^\/api\/repos\/(.+)\/release$/);
+  if (repoReleaseMatch && req.method === 'POST') {
+    const repo = decodeURIComponent(repoReleaseMatch[1]);
+    try {
+      const b = await readJson(req);
+      const version = normalizeVersion(b.version);
+      if (!version) return send(400, 'application/json', JSON.stringify({ error: 'version must look like X.Y (e.g. "1.2")' }));
+      const res = await cutRelease(repo, version);
+      send(200, 'application/json', JSON.stringify({ ok: true, version, ...res }));
+    } catch (e) { send(400, 'application/json', JSON.stringify({ error: e.message })); }
+    return;
+  }
+  // PATCH /api/repos/<owner>/<name>/mode {mode} — release mode manual|milestone
+  const repoModeMatch = url.pathname.match(/^\/api\/repos\/(.+)\/mode$/);
+  if (repoModeMatch && req.method === 'PATCH') {
+    const repo = decodeURIComponent(repoModeMatch[1]);
+    try {
+      const b = await readJson(req);
+      setReleaseMode(repo, b.mode);
+      send(200, 'application/json', JSON.stringify({ ok: true, mode: b.mode }));
+    } catch (e) { send(400, 'application/json', JSON.stringify({ error: e.message })); }
+    return;
   }
   // remove a self-enrolled repo (env-listed ones are pinned — no-op → 404)
   const repoDelMatch = url.pathname.match(/^\/api\/repos\/(.+)$/);
